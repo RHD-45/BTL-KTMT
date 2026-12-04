@@ -41,7 +41,7 @@ str_draw_agreed:  .asciiz "Both players agreed. The game is a draw!\n"
 str_customize:    .asciiz "Customize the board before playing? (1 = yes, 0 = no): "
 str_play_again:   .asciiz "Play again? (1 = yes, 0 = no): "
 str_goodbye:      .asciiz "Goodbye!\n"
-str_hint:         .asciiz "(Enter 0 as starting square for draw / resign)\n"
+str_hint:         .asciiz "(Enter 0 as starting square for draw / resign / settings)\n"
 str_enter_start:  .asciiz "Enter starting square: "
 str_enter_land:   .asciiz "Enter landing square: "
 str_invalid_move: .asciiz "Not a valid move! Try again.\n"
@@ -66,13 +66,16 @@ str_no_piece:     .asciiz "No piece at square "
 str_already_king: .asciiz "This piece is already a king.\n"
 str_promoted:     .asciiz "Promoted the piece at square "
 str_dot_nl:       .asciiz ".\n"
+str_board_sep:    .asciiz "    |    "
 
-str_options:      .asciiz "--- OPTIONS ---\n1. Offer a draw\n2. Resign\n0. Back to the game\nChoose (0-2): "
+str_options:	  .asciiz "--- OPTIONS ---\n1. Offer a draw\n2. Resign\n3. Toggle reference board\n0. Back to the game\nChoose (0-3): "
 str_offers_draw:  .asciiz " offers a draw.\n"
 str_accept_draw:  .asciiz ", accept the draw? (1 = yes, 0 = no): "
 str_declined:     .asciiz "Draw declined.\n"
 str_confirm_resign: .asciiz "Are you sure you want to resign? (1 = yes, 0 = no): "
-str_invalid_0_2:  .asciiz "Invalid choice!\n"
+str_invalid_0_3:  .asciiz "Invalid choice!\n"
+show_ref_board:   .word 1               # 1 = hien bang so ke ben, 0 = chi hien ban co
+str_toggle_ask:   .asciiz "Show square numbers alongside the board? (1 = yes, 0 = no): "
 
         .text
         .globl main
@@ -243,57 +246,108 @@ clr_loop:
 clr_done:
         jr    $ra
 
-# void print_board()   $s0 = row, $s1 = col
+# void print_board()   $s0 = row, $s1 = col, $s2 = sq_num
 print_board:
-        addiu $sp, $sp, -12
+        addiu $sp, $sp, -16
         sw    $ra, 0($sp)
         sw    $s0, 4($sp)
         sw    $s1, 8($sp)
-        li    $s0, 0
+        sw    $s2, 12($sp)
+
+        li    $s0, 0                    # row = 0..7
 pb_row:
         li    $t0, 8
         bge   $s0, $t0, pb_done
-        li    $s1, 0
-pb_col:
+
+        # --- Nua ben trai: ban co hien tai ---
+        li    $s1, 0                    # col = 0..7
+pb_col_left:
+        li    $t0, 8
+        bge   $s1, $t0, pb_chk_ref
+        move  $a0, $s0
+        move  $a1, $s1
+        jal   rc_to_sq
+        bnez  $v0, pb_piece
+        li    $a0, 95                   # '_'
+        li    $v0, 11
+        syscall
+        j     pb_space_left
+pb_piece:
+        la    $t0, board
+        addu  $t0, $t0, $v0
+        lb    $t1, -1($t0)
+        la    $t2, piece_char
+        addu  $t2, $t2, $t1
+        lb    $a0, 0($t2)
+        li    $v0, 11
+        syscall
+pb_space_left:
+        li    $t0, 7
+        bge   $s1, $t0, pb_next_left
+        li    $a0, 32                   # ' '
+        li    $v0, 11
+        syscall
+pb_next_left:
+        addiu $s1, $s1, 1
+        j     pb_col_left
+
+        # --- Kiem tra co bat bang so doi chieu hay khong ---
+pb_chk_ref:
+        lw    $t0, show_ref_board
+        beqz  $t0, pb_endrow            # neu == 0 thi xuong dong luon
+
+        la    $a0, str_board_sep
+        jal   print_str
+
+        # --- Nua ben phai: bang danh so o 01..32 ---
+        li    $s1, 0                    # col = 0..7
+pb_col_right:
         li    $t0, 8
         bge   $s1, $t0, pb_endrow
         move  $a0, $s0
         move  $a1, $s1
         jal   rc_to_sq
-        bnez  $v0, pb_piece
-        li    $a0, 95                   # '_' (o khong choi duoc)
+        move  $s2, $v0
+        bnez  $s2, pb_print_sq
+        li    $a0, 95                   # '_'
         li    $v0, 11
         syscall
-        j     pb_space
-pb_piece:
-        la    $t0, board
-        addu  $t0, $t0, $v0
-        lb    $t1, -1($t0)              # board[sq-1]
-        la    $t2, piece_char
-        addu  $t2, $t2, $t1
-        lb    $a0, 0($t2)               # piece_char[quan]
-        li    $v0, 11
-        syscall
-pb_space:
-        li    $t0, 7
-        bge   $s1, $t0, pb_nextcol      # cot cuoi khong in dau cach
         li    $a0, 32                   # ' '
         li    $v0, 11
         syscall
-pb_nextcol:
+        j     pb_space_right
+pb_print_sq:
+        li    $t0, 10
+        bge   $s2, $t0, pb_two_digits
+        li    $a0, 48                   # '0'
+        li    $v0, 11
+        syscall
+pb_two_digits:
+        move  $a0, $s2
+        jal   print_int
+pb_space_right:
+        li    $t0, 7
+        bge   $s1, $t0, pb_next_right
+        li    $a0, 32                   # ' '
+        li    $v0, 11
+        syscall
+pb_next_right:
         addiu $s1, $s1, 1
-        j     pb_col
+        j     pb_col_right
+
 pb_endrow:
         li    $a0, 10                   # '\n'
         li    $v0, 11
         syscall
         addiu $s0, $s0, 1
         j     pb_row
+
 pb_done:
         lw    $ra, 0($sp)
         lw    $s0, 4($sp)
         lw    $s1, 8($sp)
-        addiu $sp, $sp, 12
+        lw    $s2, 12($sp)
+        addiu $sp, $sp, 16
         jr    $ra
 
 # ---------- Ham dung chung: o o giua hai o cheo cach nhau 2 ----------
@@ -987,8 +1041,16 @@ tm_not1:
         li    $v0, END_RESIGN
         j     tm_end
 tm_not2:
+        li    $t0, 3
+        bne   $s1, $t0, tm_not3
+        lw    $t1, show_ref_board
+        xori  $t1, $t1, 1               # dao bit: 1 -> 0, 0 -> 1
+        sw    $t1, show_ref_board
+        jal   print_board               # in lai ban co ngay de nguoi choi thay thay doi
+        j     tm_none
+tm_not3:
         beqz  $s1, tm_none              # 0 -> quay lai van co
-        la    $a0, str_invalid_0_2
+        la    $a0, str_invalid_0_3
         jal   print_str
 tm_none:
         li    $v0, END_NONE
@@ -1106,6 +1168,13 @@ play_game:
         sw    $s1, 8($sp)
         li    $s0, BLACK                # den di truoc
         jal   init_board
+
+        # Hoi bat/tat bang so doi chieu truoc tran
+        la    $a0, str_toggle_ask
+        jal   print_str
+        jal   ask_yes_no
+        sw    $v0, show_ref_board       # luu 1 hoac 0
+
         la    $a0, str_customize
         jal   print_str
         jal   ask_yes_no
