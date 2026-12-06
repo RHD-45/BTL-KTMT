@@ -1,39 +1,30 @@
 # =============================================================================
-# checkers.asm - English checkers cho MARS MIPS (dich tu main_1.cpp)
+# checkers.asm - English checkers cho MARS MIPS
 #
-# Cach chay: mo file trong MARS -> Assemble (F3) -> Run (F5), nhap so vao o Run I/O.
-# Luu y: MARS syscall 5 (read int) chi nhan SO. Tat ca cau hoi yes/no deu nhap 1 hoac 0.
-#
-# Quy uoc thanh ghi (giong C++ -> MIPS thong thuong):
-#   $a0-$a3 : tham so       $v0 : gia tri tra ve
-#   $s0-$s5 : bien cuc bo cua ham (phai luu/khoi phuc neu ham goi ham khac)
-#   $t0-$t5 : tam thoi, mat sau moi lenh "jal"
-# Ham co goi ham khac (non-leaf) deu luu $ra + cac $s dung len stack.
-#
-# Tinh nang them o ban MIPS (chua co trong main.cpp):
-#   - read_int doc chuoi (syscall 8) va tu chuyen thanh so -> nhap chu khong lam MARS bao loi
-#   - ask_yes_no chi chap nhan 0 / 1, sai thi hoi lai
+# Tinh nang da tich hop:
+#   - read_int doc chuoi (syscall 8) va tu chuyen thanh so -> nhap chu khong loi
 #   - Bang danh so o 01..32 (mac dinh BAT), bat/tat trong Settings
-#   - Custom board: Reset ban co, Promote menu (single / all / unpromote all), Settings
-#   - Advanced rulesets: Enforce capturing (bat buoc an quan), bat/tat ON/OFF
-#
-# Khac C++ (chi de gon, hanh vi giu nguyen):
-#   - mid_square(from,to): C++ viet cong thuc o giua 2 lan (validate_move, apply_move),
-#     o day tach thanh 1 ham.
-#   - step_target(sq,d,s): C++ lap lai cach tinh (dr,dc) o can_capture_from va
-#     can_move_from, o day tach thanh 1 ham dung chung.
+#   - Custom board: Reset ban co, Promote menu, Advanced rulesets, Settings
+#   - Advanced rulesets:
+#       1. Enforce capturing (bat buoc an quan)
+#       2. Maximum capture (bat buoc an chuoi nhieu quan nhat - de quy DFS)
+#       3. 40-move draw rule (hoa sau 40 nuoc Vua di chuyen khong an quan)
+#   - Real-time Move History: luu va in ky hieu nuoc di (21-17, 9x18x27) theo
+#     thoi gian thuc, xem lich su gan nhat duoi ban co va xem toan bo lich su.
 # =============================================================================
 
-        .eqv EMPTY      0
-        .eqv B_PAWN     1               # 'b'
-        .eqv R_PAWN     2               # 'r'
-        .eqv B_KING     3               # 'B'
-        .eqv R_KING     4               # 'R'
-        .eqv BLACK      1
-        .eqv RED        2
-        .eqv END_NONE   0               # van chua ket thuc
-        .eqv END_RESIGN 1               # nguoi dang di chiu thua
-        .eqv END_DRAW   2               # hai ben dong y hoa
+        .eqv EMPTY       0
+        .eqv B_PAWN      1              # 'b'
+        .eqv R_PAWN      2              # 'r'
+        .eqv B_KING      3              # 'B'
+        .eqv R_KING      4              # 'R'
+        .eqv BLACK       1
+        .eqv RED         2
+        .eqv END_NONE    0              # van chua ket thuc
+        .eqv END_RESIGN  1              # nguoi dang di chiu thua
+        .eqv END_DRAW    2              # hai ben dong y hoa
+        .eqv END_DRAW_40 3              # hoa do luat 40 nuoc khong tien trien
+        .eqv MAX_HIST    200            # luu toi da 200 luot di
 
         .data
 board:      .space 32                   # board[sq-1] = quan o o so sq (sq = 1..32)
@@ -45,10 +36,11 @@ str_wins:         .asciiz " wins!\n"
 str_turn:         .asciiz "'s turn.\n"
 str_resigns:      .asciiz " resigns. "
 str_draw_agreed:  .asciiz "Both players agreed. The game is a draw!\n"
+str_draw_40_msg:  .asciiz "Draw! 40 consecutive moves without capture or pawn advance.\n"
 str_customize:    .asciiz "Customize the board before playing? (1 = yes, 0 = no): "
 str_play_again:   .asciiz "Play again? (1 = yes, 0 = no): "
 str_goodbye:      .asciiz "Goodbye!\n"
-str_hint:         .asciiz "(Enter 0 as starting square for draw / resign / settings)\n"
+str_hint:         .asciiz "(Enter 0 as starting square for draw / resign / history / settings)\n"
 str_enter_start:  .asciiz "Enter starting square: "
 str_enter_land:   .asciiz "Enter landing square: "
 str_invalid_move: .asciiz "Not a valid move! Try again.\n"
@@ -75,15 +67,25 @@ str_promoted:     .asciiz "Promoted the piece at square "
 str_dot_nl:       .asciiz ".\n"
 str_board_sep:    .asciiz "    |    "
 
-str_options:      .asciiz "--- OPTIONS ---\n1. Offer a draw\n2. Resign\n3. Settings\n0. Back to the game\nChoose (0-3): "
+str_options:      .asciiz "--- OPTIONS ---\n1. Offer a draw\n2. Resign\n3. View full move history\n4. Settings\n0. Back to the game\nChoose (0-4): "
 str_offers_draw:  .asciiz " offers a draw.\n"
 str_accept_black: .asciiz "Black, accept the draw? (1 = yes, 0 = no): "
 str_accept_red:   .asciiz "Red, accept the draw? (1 = yes, 0 = no): "
 str_declined:     .asciiz "Draw declined.\n"
 str_confirm_resign: .asciiz "Are you sure you want to resign? (1 = yes, 0 = no): "
 str_invalid_0_3:  .asciiz "Invalid choice!\n"
-show_ref_board:   .word 1               # 1 = hien bang so ke ben (mac dinh), 0 = chi hien ban co
-enforce_capture:  .word 0               # luat nang cao: 1 = bat buoc an quan, 0 = tat
+show_ref_board:   .word 1               # 1 = hien bang so ke ben (mac dinh), 0 = tat
+show_history:     .word 1               # 1 = hien lich su nuoc di thoi gian thuc, 0 = tat
+enforce_capture:  .word 0               # luat nang cao 1: bat buoc an quan
+max_capture:      .word 0               # luat nang cao 2: bat buoc an toi da
+rule_40_move:     .word 1               # luat nang cao 3: hoa sau 40 nuoc khong tien trien
+no_progress_cnt:  .word 0               # bo dem so nuoc Vua di khong an quan
+
+# Bo nho luu lich su van dau: moi entry 16 byte
+# [0]=player (1/2), [1]=kind (1='-', 2='x'), [2]=len (2..13), [3..15]=sq[0..12]
+hist_entries:     .space 3200           # 200 * 16 bytes
+hist_count:       .word 0               # tong so luot da luu
+
 inbuf:            .space 16             # bo dem doc 1 dong nhap (read_int)
 str_yn_invalid:   .asciiz "Please enter 1 or 0.\n"
 str_reset_confirm: .asciiz "Reset the board to the starting position? (1 = yes, 0 = no): "
@@ -94,17 +96,39 @@ str_promote_all_ask: .asciiz "Promote ALL pawns to kings? (1 = yes, 0 = no): "
 str_unpromote_all_ask: .asciiz "Turn ALL kings back into pawns? (1 = yes, 0 = no): "
 str_all_unpromoted: .asciiz "All kings were turned back into pawns.\n"
 str_unpromote_note: .asciiz "Note: kings standing on their own promotion row were kept, because a pawn cannot stay on that row.\n"
+
 str_settings_a:   .asciiz "\n--- SETTINGS ---\n1. Show numbering board ["
-str_bracket_tail: .asciiz "]\n0. Back\nChoose (0-1): "
+str_settings_b:   .asciiz "]\n2. Show live move history ["
+str_settings_end: .asciiz "]\n0. Back\nChoose (0-2): "
+str_invalid_0_2:  .asciiz "Invalid choice! Enter 0..2.\n"
 str_invalid_0_1:  .asciiz "Invalid choice! Enter 0 or 1.\n"
 str_on:           .asciiz "ON"
 str_off:          .asciiz "OFF"
+
 str_adv_a:        .asciiz "\n--- ADVANCED RULESETS ---\n1. Enforce capturing ["
-str_ec_desc:      .asciiz "\n--- ENFORCE CAPTURING ---\nWhen this rule is ON, a player who can capture an enemy piece must capture: normal moves are rejected.\n(Chain captures are always mandatory.)\nCurrent state: "
+str_adv_b:        .asciiz "]\n2. Maximum capture ["
+str_adv_c:        .asciiz "]\n3. 40-move draw rule ["
+str_adv_end:      .asciiz "]\n0. Back\nChoose (0-3): "
+
+str_ec_desc:      .asciiz "\n--- ENFORCE CAPTURING ---\nWhen ON, a player who can capture must capture (normal moves are rejected).\nCurrent state: "
+str_mc_desc:      .asciiz "\n--- MAXIMUM CAPTURE ---\nWhen ON, a player must choose the capture sequence that takes the MOST enemy pieces.\nCurrent state: "
+str_40_desc:      .asciiz "\n--- 40-MOVE DRAW RULE ---\nWhen ON, the game ends in a draw after 40 consecutive moves without a capture or pawn advance.\nCurrent state: "
 str_ask_turn_on:  .asciiz "Turn it ON? (1 = yes, 0 = no): "
 str_ask_turn_off: .asciiz "Turn it OFF? (1 = yes, 0 = no): "
-str_ec_now:       .asciiz "Enforce capturing is now "
+str_rule_now:     .asciiz "Rule state is now "
 str_must_capture: .asciiz "You must capture when a capture is available!\n"
+str_must_max_a:   .asciiz "Maximum capture is ON! You must capture "
+str_must_max_b:   .asciiz " piece(s) in this turn.\n"
+str_must_max_ch:  .asciiz "Maximum capture is ON! Choose the jump path that captures the most pieces.\n"
+str_40_status_a:  .asciiz "[40-Move Rule Counter: "
+str_40_status_b:  .asciiz "/40]\n"
+
+str_hist_live:    .asciiz "--- LIVE MOVE HISTORY (Recent) ---\n"
+str_hist_full:    .asciiz "\n=== FULL MATCH HISTORY ===\n"
+str_hist_empty:   .asciiz "No moves have been played yet.\n"
+str_hist_rec:     .asciiz "Recorded move #"
+str_hist_colon:   .asciiz ": "
+str_hist_sep_end: .asciiz "----------------------------------\n"
 
         .text
         .globl main
@@ -133,8 +157,6 @@ print_int:                              # in so nguyen $a0
         jr    $ra
 
 # int read_int(): doc 1 dong va doi thanh so. Tra ve so >= 0, hoac -1 neu nhap sai
-# (co chu, dong trong, dau cach, qua 9 chu so). Khong dung syscall 5 vi nhap chu se lam MARS dung chuong trinh.
-#   $t0 = con tro ky tu, $t1 = gia tri, $t2 = so chu so, $t3 = ky tu hien tai
 read_int:
         li    $v0, 8                    # syscall 8: doc chuoi
         la    $a0, inbuf
@@ -171,7 +193,7 @@ ri_bad:
         li    $v0, -1
         jr    $ra
 
-# int ask_yes_no(char* prompt): in cau hoi ($a0), chi nhan 1 hoac 0, nhap khac thi hoi lai   $s0 = prompt
+# int ask_yes_no(char* prompt): in cau hoi ($a0), chi nhan 1 hoac 0
 ask_yes_no:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
@@ -209,7 +231,6 @@ po_print:
         jr    $ra
 
 # ---------- Ham tien ich ----------
-# int abs_val(int x)
 abs_val:
         bgez  $a0, abs_pos
         subu  $v0, $zero, $a0
@@ -218,7 +239,6 @@ abs_pos:
         move  $v0, $a0
         jr    $ra
 
-# int owner_of(int p): 0 (o trong), BLACK hoac RED
 owner_of:
         beqz  $a0, own_zero
         li    $t0, B_PAWN
@@ -234,7 +254,6 @@ own_black:
         li    $v0, BLACK
         jr    $ra
 
-# void print_player_name(int player)
 print_player_name:
         addiu $sp, $sp, -4
         sw    $ra, 0($sp)
@@ -250,14 +269,206 @@ ppn_print:
         addiu $sp, $sp, 4
         jr    $ra
 
+# ---------- Quan ly lich su nuoc di (Checkers Notation) ----------
+# void hist_start_move(int player, int from, int to, int kind)
+hist_start_move:
+        lw    $t0, hist_count
+        li    $t1, MAX_HIST
+        bge   $t0, $t1, hsm_end
+        sll   $t1, $t0, 4               # offset = hist_count * 16
+        la    $t2, hist_entries
+        addu  $t2, $t2, $t1
+        sb    $a0, 0($t2)               # player
+        sb    $a3, 1($t2)               # kind (1 = '-', 2 = 'x')
+        li    $t3, 2
+        sb    $t3, 2($t2)               # len = 2
+        sb    $a1, 3($t2)               # sq[0] = from
+        sb    $a2, 4($t2)               # sq[1] = to
+hsm_end:
+        jr    $ra
+
+# void hist_append_chain(int to): them o dap tiep theo vao chuoi an quan hien tai
+hist_append_chain:
+        lw    $t0, hist_count
+        li    $t1, MAX_HIST
+        bge   $t0, $t1, hac_end_fn
+        sll   $t1, $t0, 4
+        la    $t2, hist_entries
+        addu  $t2, $t2, $t1
+        lb    $t3, 2($t2)               # len hien tai
+        li    $t4, 13
+        bge   $t3, $t4, hac_end_fn      # toi da 13 o (12 lan nhay)
+        addu  $t5, $t2, $t3
+        sb    $a0, 3($t5)               # sq[len] = to
+        addiu $t3, $t3, 1
+        sb    $t3, 2($t2)               # len++
+hac_end_fn:
+        jr    $ra
+
+# void hist_commit(): xac nhan hoan tat 1 luot di trong lich su
+hist_commit:
+        lw    $t0, hist_count
+        li    $t1, MAX_HIST
+        bge   $t0, $t1, hc_end
+        addiu $t0, $t0, 1
+        sw    $t0, hist_count
+hc_end:
+        jr    $ra
+
+# void print_history_entry(int idx): in 1 dong lich su theo dang "1. Black: 21-17"
+#   $s0 = idx, $s1 = base_addr, $s2 = len, $s3 = j, $s4 = sep_char
+print_history_entry:
+        addiu $sp, $sp, -24
+        sw    $ra, 0($sp)
+        sw    $s0, 4($sp)
+        sw    $s1, 8($sp)
+        sw    $s2, 12($sp)
+        sw    $s3, 16($sp)
+        sw    $s4, 20($sp)
+
+        move  $s0, $a0
+        sll   $t0, $s0, 4
+        la    $s1, hist_entries
+        addu  $s1, $s1, $t0
+
+        addiu $a0, $s0, 1
+        jal   print_int
+        li    $a0, 46                   # '.'
+        li    $v0, 11
+        syscall
+        li    $a0, 32                   # ' '
+        li    $v0, 11
+        syscall
+
+        lb    $a0, 0($s1)               # player
+        jal   print_player_name
+        la    $a0, str_hist_colon
+        jal   print_str
+
+        lb    $t1, 1($s1)               # kind
+        li    $s4, 45                   # '-'
+        li    $t2, 1
+        beq   $t1, $t2, phe_sep_ok
+        li    $s4, 120                  # 'x'
+phe_sep_ok:
+        lb    $s2, 2($s1)               # len
+        lb    $a0, 3($s1)               # sq[0]
+        jal   print_int
+
+        li    $s3, 1                    # j = 1..len-1
+phe_sq_loop:
+        bge   $s3, $s2, phe_done
+        move  $a0, $s4                  # '-' hoac 'x'
+        li    $v0, 11
+        syscall
+        addu  $t0, $s1, $s3
+        lb    $a0, 3($t0)               # sq[j]
+        jal   print_int
+        addiu $s3, $s3, 1
+        j     phe_sq_loop
+
+phe_done:
+        li    $a0, 10                   # '\n'
+        li    $v0, 11
+        syscall
+        lw    $ra, 0($sp)
+        lw    $s0, 4($sp)
+        lw    $s1, 8($sp)
+        lw    $s2, 12($sp)
+        lw    $s3, 16($sp)
+        lw    $s4, 20($sp)
+        addiu $sp, $sp, 24
+        jr    $ra
+
+# void print_last_move_banner(): in ngay nuoc vua di xong theo thoi gian thuc
+print_last_move_banner:
+        addiu $sp, $sp, -4
+        sw    $ra, 0($sp)
+        lw    $t0, hist_count
+        beqz  $t0, plmb_end
+        la    $a0, str_hist_rec
+        jal   print_str
+        lw    $t0, hist_count
+        addiu $a0, $t0, -1
+        jal   print_history_entry
+plmb_end:
+        lw    $ra, 0($sp)
+        addiu $sp, $sp, 4
+        jr    $ra
+
+# void print_recent_history(): in toi da 5 nuoc gan nhat duoi ban co
+#   $s0 = i, $s1 = end
+print_recent_history:
+        addiu $sp, $sp, -12
+        sw    $ra, 0($sp)
+        sw    $s0, 4($sp)
+        sw    $s1, 8($sp)
+
+        lw    $t0, show_history
+        beqz  $t0, prh_end
+        lw    $s1, hist_count
+        beqz  $s1, prh_end
+
+        la    $a0, str_hist_live
+        jal   print_str
+        addiu $s0, $s1, -5
+        bgez  $s0, prh_loop
+        li    $s0, 0
+prh_loop:
+        bge   $s0, $s1, prh_footer
+        move  $a0, $s0
+        jal   print_history_entry
+        addiu $s0, $s0, 1
+        j     prh_loop
+prh_footer:
+        la    $a0, str_hist_sep_end
+        jal   print_str
+prh_end:
+        lw    $ra, 0($sp)
+        lw    $s0, 4($sp)
+        lw    $s1, 8($sp)
+        addiu $sp, $sp, 12
+        jr    $ra
+
+# void print_full_history(): in toan bo lich su van dau
+#   $s0 = i, $s1 = end
+print_full_history:
+        addiu $sp, $sp, -12
+        sw    $ra, 0($sp)
+        sw    $s0, 4($sp)
+        sw    $s1, 8($sp)
+
+        la    $a0, str_hist_full
+        jal   print_str
+        lw    $s1, hist_count
+        bnez  $s1, pfh_has
+        la    $a0, str_hist_empty
+        jal   print_str
+        j     pfh_end
+pfh_has:
+        li    $s0, 0
+pfh_loop:
+        bge   $s0, $s1, pfh_footer
+        move  $a0, $s0
+        jal   print_history_entry
+        addiu $s0, $s0, 1
+        j     pfh_loop
+pfh_footer:
+        la    $a0, str_hist_sep_end
+        jal   print_str
+pfh_end:
+        lw    $ra, 0($sp)
+        lw    $s0, 4($sp)
+        lw    $s1, 8($sp)
+        addiu $sp, $sp, 12
+        jr    $ra
+
 # ---------- Chuyen doi o so <-> (hang, cot) ----------
-# int sq_row(int sq) = (sq-1)/4
 sq_row:
         addiu $v0, $a0, -1
         srl   $v0, $v0, 2
         jr    $ra
 
-# int sq_col(int sq): hang chan -> 2*i+1, hang le -> 2*i  (i = (sq-1)%4)
 sq_col:
         addiu $t0, $a0, -1              # idx
         srl   $t1, $t0, 2               # row
@@ -271,7 +482,6 @@ sqc_odd:
         move  $v0, $t2
         jr    $ra
 
-# int rc_to_sq(int row, int col): so o 1..32, hoac 0 neu ngoai ban / o trang
 rc_to_sq:
         bltz  $a0, rc_zero
         li    $t0, 7
@@ -291,8 +501,9 @@ rc_zero:
         jr    $ra
 
 # ---------- Khoi tao va in ban co ----------
-# void init_board(): o 1..12 = R_PAWN, 13..20 = EMPTY, 21..32 = B_PAWN
 init_board:
+        sw    $zero, no_progress_cnt    # reset bo dem 40 nuoc
+        sw    $zero, hist_count         # reset lich su van dau
         la    $t0, board
         li    $t1, 1                    # sq
 ib_loop:
@@ -316,8 +527,9 @@ ib_store:
 ib_done:
         jr    $ra
 
-# void clear_board()
 clear_board:
+        sw    $zero, no_progress_cnt
+        sw    $zero, hist_count
         la    $t0, board
         li    $t1, 0
 clr_loop:
@@ -330,7 +542,6 @@ clr_loop:
 clr_done:
         jr    $ra
 
-# void print_board()   $s0 = row, $s1 = col, $s2 = sq_num
 print_board:
         addiu $sp, $sp, -16
         sw    $ra, 0($sp)
@@ -343,7 +554,6 @@ pb_row:
         li    $t0, 8
         bge   $s0, $t0, pb_done
 
-        # --- Nua ben trai: ban co hien tai ---
         li    $s1, 0                    # col = 0..7
 pb_col_left:
         li    $t0, 8
@@ -375,15 +585,13 @@ pb_next_left:
         addiu $s1, $s1, 1
         j     pb_col_left
 
-        # --- Kiem tra co bat bang so doi chieu hay khong ---
 pb_chk_ref:
         lw    $t0, show_ref_board
-        beqz  $t0, pb_endrow            # neu == 0 thi xuong dong luon
+        beqz  $t0, pb_endrow
 
         la    $a0, str_board_sep
         jal   print_str
 
-        # --- Nua ben phai: bang danh so o 01..32 ---
         li    $s1, 0                    # col = 0..7
 pb_col_right:
         li    $t0, 8
@@ -435,7 +643,6 @@ pb_done:
         jr    $ra
 
 # ---------- Ham dung chung: o o giua hai o cheo cach nhau 2 ----------
-# int mid_square(int from, int to) = rc_to_sq((rowF+rowT)/2, (colF+colT)/2)
 mid_square:
         addiu $sp, $sp, -20
         sw    $ra, 0($sp)
@@ -447,18 +654,18 @@ mid_square:
         move  $s1, $a1                  # to
         move  $a0, $s0
         jal   sq_row
-        move  $s2, $v0                  # row(from)
+        move  $s2, $v0
         move  $a0, $s1
         jal   sq_row
         addu  $s2, $s2, $v0
-        srl   $s2, $s2, 1               # (rowF+rowT)/2
+        srl   $s2, $s2, 1
         move  $a0, $s0
         jal   sq_col
-        move  $s3, $v0                  # col(from)
+        move  $s3, $v0
         move  $a0, $s1
         jal   sq_col
         addu  $s3, $s3, $v0
-        srl   $s3, $s3, 1               # (colF+colT)/2
+        srl   $s3, $s3, 1
         move  $a0, $s2
         move  $a1, $s3
         jal   rc_to_sq
@@ -471,8 +678,6 @@ mid_square:
         jr    $ra
 
 # ---------- Kiem tra nuoc di ----------
-# int validate_move(int from, int to, int player): 0 = sai, 1 = di thuong, 2 = nhay bat
-#   $s0 = from, $s1 = to, $s2 = player, $s3 = p (quan), $s4 = dr -> adr, $s5 = dc -> adc
 validate_move:
         addiu $sp, $sp, -28
         sw    $ra, 0($sp)
@@ -486,58 +691,58 @@ validate_move:
         move  $s1, $a1
         move  $s2, $a2
         li    $t0, 1
-        blt   $s0, $t0, vm_zero         # from < 1
+        blt   $s0, $t0, vm_zero
         li    $t0, 32
-        bgt   $s0, $t0, vm_zero         # from > 32
+        bgt   $s0, $t0, vm_zero
         li    $t0, 1
-        blt   $s1, $t0, vm_zero         # to < 1
+        blt   $s1, $t0, vm_zero
         li    $t0, 32
-        bgt   $s1, $t0, vm_zero         # to > 32
+        bgt   $s1, $t0, vm_zero
 
         la    $t0, board
         addu  $t1, $t0, $s0
         lb    $s3, -1($t1)              # p = board[from-1]
-        beqz  $s3, vm_zero              # o xuat phat khong co quan
+        beqz  $s3, vm_zero
         move  $a0, $s3
         jal   owner_of
-        bne   $v0, $s2, vm_zero         # khong phai quan cua minh
+        bne   $v0, $s2, vm_zero
         la    $t0, board
         addu  $t1, $t0, $s1
         lb    $t2, -1($t1)              # board[to-1]
-        bnez  $t2, vm_zero              # o dich phai trong
+        bnez  $t2, vm_zero
 
         move  $a0, $s1
         jal   sq_row
-        move  $s4, $v0                  # row(to)
+        move  $s4, $v0
         move  $a0, $s0
         jal   sq_row
         subu  $s4, $s4, $v0             # dr = row(to) - row(from)
         move  $a0, $s1
         jal   sq_col
-        move  $s5, $v0                  # col(to)
+        move  $s5, $v0
         move  $a0, $s0
         jal   sq_col
         subu  $s5, $s5, $v0             # dc = col(to) - col(from)
 
         li    $t0, B_PAWN
         bne   $s3, $t0, vm_not_bpawn
-        bgez  $s4, vm_zero              # pawn den chi di len (hang giam): dr >= 0 -> sai
+        bgez  $s4, vm_zero
 vm_not_bpawn:
         li    $t0, R_PAWN
         bne   $s3, $t0, vm_dir_ok
-        blez  $s4, vm_zero              # pawn do chi di xuong (hang tang): dr <= 0 -> sai
+        blez  $s4, vm_zero
 vm_dir_ok:
         move  $a0, $s4
         jal   abs_val
-        move  $s4, $v0                  # adr
+        move  $s4, $v0
         move  $a0, $s5
         jal   abs_val
-        move  $s5, $v0                  # adc
+        move  $s5, $v0
 
         li    $t0, 1
         bne   $s4, $t0, vm_jump
         bne   $s5, $t0, vm_jump
-        li    $v0, 1                    # buoc thuong 1 o cheo
+        li    $v0, 1
         j     vm_end
 vm_jump:
         li    $t0, 2
@@ -548,12 +753,12 @@ vm_jump:
         jal   mid_square
         la    $t0, board
         addu  $t1, $t0, $v0
-        lb    $s3, -1($t1)              # mp = board[mid-1]
-        beqz  $s3, vm_zero              # o giua trong -> khong bat duoc
+        lb    $s3, -1($t1)
+        beqz  $s3, vm_zero
         move  $a0, $s3
         jal   owner_of
-        beq   $v0, $s2, vm_zero         # o giua la quan cua minh
-        li    $v0, 2                    # nhay bat quan
+        beq   $v0, $s2, vm_zero
+        li    $v0, 2
         j     vm_end
 vm_zero:
         li    $v0, 0
@@ -569,9 +774,6 @@ vm_end:
         jr    $ra
 
 # ---------- Ham dung chung: o dich khi di tu sq theo huong d, buoc s ----------
-# int step_target(int sq, int d, int s): d = 0..3, s = 1 (buoc) hoac 2 (nhay)
-#   d<2 -> hang giam (dr=-s), nguoc lai dr=+s;  d chan -> cot giam (dc=-s), le -> dc=+s
-#   Tra ve so o (1..32) hoac 0 neu ra ngoai ban co
 step_target:
         addiu $sp, $sp, -20
         sw    $ra, 0($sp)
@@ -579,26 +781,26 @@ step_target:
         sw    $s1, 8($sp)
         sw    $s2, 12($sp)
         sw    $s3, 16($sp)
-        move  $s3, $a0                  # sq
-        move  $s0, $a1                  # d
-        move  $s1, $a2                  # s
+        move  $s3, $a0
+        move  $s0, $a1
+        move  $s1, $a2
         move  $a0, $s3
         jal   sq_row
-        move  $s2, $v0                  # row(sq)
+        move  $s2, $v0
         move  $a0, $s3
-        jal   sq_col                    # $v0 = col(sq)
-        move  $t0, $s1                  # dr = s
-        move  $t1, $s1                  # dc = s
+        jal   sq_col
+        move  $t0, $s1
+        move  $t1, $s1
         li    $t2, 2
         bge   $s0, $t2, st_dr_ok
-        subu  $t0, $zero, $s1           # d < 2 -> dr = -s
+        subu  $t0, $zero, $s1
 st_dr_ok:
         andi  $t2, $s0, 1
         bnez  $t2, st_dc_ok
-        subu  $t1, $zero, $s1           # d chan -> dc = -s
+        subu  $t1, $zero, $s1
 st_dc_ok:
-        addu  $a0, $s2, $t0             # row + dr
-        addu  $a1, $v0, $t1             # col + dc
+        addu  $a0, $s2, $t0
+        addu  $a1, $v0, $t1
         jal   rc_to_sq
         lw    $ra, 0($sp)
         lw    $s0, 4($sp)
@@ -608,8 +810,6 @@ st_dc_ok:
         addiu $sp, $sp, 20
         jr    $ra
 
-# int can_capture_from(int sq, int player): quan o sq co nhay bat duoc khong?
-#   $s0 = sq, $s1 = player, $s2 = d
 can_capture_from:
         addiu $sp, $sp, -16
         sw    $ra, 0($sp)
@@ -626,7 +826,7 @@ ccf_loop:
         move  $a1, $s2
         li    $a2, 2
         jal   step_target
-        beqz  $v0, ccf_next             # ra ngoai ban co
+        beqz  $v0, ccf_next
         move  $a0, $s0
         move  $a1, $v0
         move  $a2, $s1
@@ -649,8 +849,6 @@ ccf_end:
         addiu $sp, $sp, 16
         jr    $ra
 
-# int can_move_from(int sq, int player): quan o sq co nuoc di nao (thuong/bat) khong?
-#   $s0 = sq, $s1 = player, $s2 = d, $s3 = s
 can_move_from:
         addiu $sp, $sp, -20
         sw    $ra, 0($sp)
@@ -677,7 +875,7 @@ cmf_s:
         move  $a1, $v0
         move  $a2, $s1
         jal   validate_move
-        bnez  $v0, cmf_yes              # validate != 0 -> co nuoc di
+        bnez  $v0, cmf_yes
 cmf_next_s:
         addiu $s3, $s3, 1
         j     cmf_s
@@ -698,7 +896,6 @@ cmf_end:
         addiu $sp, $sp, 20
         jr    $ra
 
-# int has_any_move(int player): $s0 = player, $s1 = sq
 has_any_move:
         addiu $sp, $sp, -12
         sw    $ra, 0($sp)
@@ -711,9 +908,9 @@ ham_loop:
         bgt   $s1, $t0, ham_no
         la    $t0, board
         addu  $t0, $t0, $s1
-        lb    $a0, -1($t0)              # board[sq-1]
+        lb    $a0, -1($t0)
         jal   owner_of
-        bne   $v0, $s0, ham_next        # khong phai quan cua player
+        bne   $v0, $s0, ham_next
         move  $a0, $s1
         move  $a1, $s0
         jal   can_move_from
@@ -733,7 +930,6 @@ ham_end:
         addiu $sp, $sp, 12
         jr    $ra
 
-# int has_piece(int player): ben player con it nhat 1 quan tren ban khong?   $s0 = player, $s1 = sq
 has_piece:
         addiu $sp, $sp, -12
         sw    $ra, 0($sp)
@@ -746,7 +942,7 @@ hp_loop:
         bgt   $s1, $t0, hp_no
         la    $t0, board
         addu  $t0, $t0, $s1
-        lb    $a0, -1($t0)              # board[sq-1]
+        lb    $a0, -1($t0)
         jal   owner_of
         beq   $v0, $s0, hp_yes
         addiu $s1, $s1, 1
@@ -763,7 +959,6 @@ hp_end:
         addiu $sp, $sp, 12
         jr    $ra
 
-# int has_any_capture(int player): player co quan nao dang an duoc quan doi thu khong?   $s0 = player, $s1 = sq
 has_any_capture:
         addiu $sp, $sp, -12
         sw    $ra, 0($sp)
@@ -776,9 +971,9 @@ hac_loop:
         bgt   $s1, $t0, hac_no
         la    $t0, board
         addu  $t0, $t0, $s1
-        lb    $a0, -1($t0)              # board[sq-1]
+        lb    $a0, -1($t0)
         jal   owner_of
-        bne   $v0, $s0, hac_next        # khong phai quan cua player
+        bne   $v0, $s0, hac_next
         move  $a0, $s1
         move  $a1, $s0
         jal   can_capture_from
@@ -798,8 +993,235 @@ hac_end:
         addiu $sp, $sp, 12
         jr    $ra
 
+# ---------- Luat an quan toi da (Maximum Capture - De quy DFS) ----------
+# int max_captures_from(int sq, int player): tra ve so quan toi da an duoc tu o sq
+#   $s0=sq, $s1=player, $s2=d, $s3=best, $s4=to, $s5=mid, $s6=orig_from, $s7=orig_mid
+max_captures_from:
+        addiu $sp, $sp, -36
+        sw    $ra, 0($sp)
+        sw    $s0, 4($sp)
+        sw    $s1, 8($sp)
+        sw    $s2, 12($sp)
+        sw    $s3, 16($sp)
+        sw    $s4, 20($sp)
+        sw    $s5, 24($sp)
+        sw    $s6, 28($sp)
+        sw    $s7, 32($sp)
+
+        move  $s0, $a0
+        move  $s1, $a1
+        li    $s2, 0                    # d = 0..3
+        li    $s3, 0                    # best = 0
+
+mcf_loop:
+        li    $t0, 4
+        bge   $s2, $t0, mcf_done
+
+        move  $a0, $s0
+        move  $a1, $s2
+        li    $a2, 2
+        jal   step_target
+        move  $s4, $v0                  # to
+        beqz  $s4, mcf_next
+
+        move  $a0, $s0
+        move  $a1, $s4
+        move  $a2, $s1
+        jal   validate_move
+        li    $t0, 2
+        bne   $v0, $t0, mcf_next        # khong phai nuoc an quan
+
+        move  $a0, $s0
+        move  $a1, $s4
+        jal   mid_square
+        move  $s5, $v0                  # mid
+
+        # Mo phong tam thoi nuoc nhay sq -> to
+        la    $t0, board
+        addu  $t1, $t0, $s0
+        lb    $s6, -1($t1)              # orig_from
+        addu  $t2, $t0, $s5
+        lb    $s7, -1($t2)              # orig_mid
+        sb    $zero, -1($t1)            # board[sq-1] = EMPTY
+        sb    $zero, -1($t2)            # board[mid-1] = EMPTY
+
+        # Kiem tra phong Vua tuc thi khi nhay toi hang cuoi
+        li    $t4, B_PAWN
+        bne   $s6, $t4, mcf_chk_r
+        move  $a0, $s4
+        jal   sq_row
+        bnez  $v0, mcf_no_prom
+        li    $t4, B_KING
+        j     mcf_place_to
+mcf_chk_r:
+        li    $t4, R_PAWN
+        bne   $s6, $t4, mcf_no_prom
+        move  $a0, $s4
+        jal   sq_row
+        li    $t5, 7
+        bne   $v0, $t5, mcf_no_prom
+        li    $t4, R_KING
+        j     mcf_place_to
+mcf_no_prom:
+        move  $t4, $s6
+mcf_place_to:
+        la    $t0, board
+        addu  $t3, $t0, $s4
+        sb    $t4, -1($t3)              # board[to-1] = piece (hoac King)
+
+        # De quy tim chuoi an tiep theo tu to
+        move  $a0, $s4
+        move  $a1, $s1
+        jal   max_captures_from
+        addiu $t6, $v0, 1               # cand = 1 + max_captures_from(to)
+
+        # Hoan tac ban co ve trang thai truoc khi nhay
+        la    $t0, board
+        addu  $t1, $t0, $s0
+        sb    $s6, -1($t1)
+        addu  $t2, $t0, $s5
+        sb    $s7, -1($t2)
+        addu  $t3, $t0, $s4
+        sb    $zero, -1($t3)
+
+        ble   $t6, $s3, mcf_next
+        move  $s3, $t6                  # cap nhat best
+mcf_next:
+        addiu $s2, $s2, 1
+        j     mcf_loop
+
+mcf_done:
+        move  $v0, $s3
+        lw    $ra, 0($sp)
+        lw    $s0, 4($sp)
+        lw    $s1, 8($sp)
+        lw    $s2, 12($sp)
+        lw    $s3, 16($sp)
+        lw    $s4, 20($sp)
+        lw    $s5, 24($sp)
+        lw    $s6, 28($sp)
+        lw    $s7, 32($sp)
+        addiu $sp, $sp, 36
+        jr    $ra
+
+# int max_captures_player(int player): so quan toi da player an duoc trong luot nay
+#   $s0 = player, $s1 = sq, $s2 = best
+max_captures_player:
+        addiu $sp, $sp, -16
+        sw    $ra, 0($sp)
+        sw    $s0, 4($sp)
+        sw    $s1, 8($sp)
+        sw    $s2, 12($sp)
+
+        move  $s0, $a0
+        li    $s1, 1
+        li    $s2, 0
+mcp_loop:
+        li    $t0, 32
+        bgt   $s1, $t0, mcp_done
+        la    $t0, board
+        addu  $t0, $t0, $s1
+        lb    $a0, -1($t0)
+        jal   owner_of
+        bne   $v0, $s0, mcp_next
+        move  $a0, $s1
+        move  $a1, $s0
+        jal   max_captures_from
+        ble   $v0, $s2, mcp_next
+        move  $s2, $v0
+mcp_next:
+        addiu $s1, $s1, 1
+        j     mcp_loop
+mcp_done:
+        move  $v0, $s2
+        lw    $ra, 0($sp)
+        lw    $s0, 4($sp)
+        lw    $s1, 8($sp)
+        lw    $s2, 12($sp)
+        addiu $sp, $sp, 16
+        jr    $ra
+
+# int eval_jump_captures(int from, int to, int player):
+#   Tinh tong so quan an duoc neu chon buoc nhay hop le from -> to
+#   $s0=from, $s1=to, $s2=player, $s3=mid, $s4=orig_from, $s5=orig_mid, $s6=res
+eval_jump_captures:
+        addiu $sp, $sp, -32
+        sw    $ra, 0($sp)
+        sw    $s0, 4($sp)
+        sw    $s1, 8($sp)
+        sw    $s2, 12($sp)
+        sw    $s3, 16($sp)
+        sw    $s4, 20($sp)
+        sw    $s5, 24($sp)
+        sw    $s6, 28($sp)
+
+        move  $s0, $a0
+        move  $s1, $a1
+        move  $s2, $a2
+
+        move  $a0, $s0
+        move  $a1, $s1
+        jal   mid_square
+        move  $s3, $v0
+
+        la    $t0, board
+        addu  $t1, $t0, $s0
+        lb    $s4, -1($t1)
+        addu  $t2, $t0, $s3
+        lb    $s5, -1($t2)
+        sb    $zero, -1($t1)
+        sb    $zero, -1($t2)
+
+        li    $t4, B_PAWN
+        bne   $s4, $t4, ejc_chk_r
+        move  $a0, $s1
+        jal   sq_row
+        bnez  $v0, ejc_no_prom
+        li    $t4, B_KING
+        j     ejc_place
+ejc_chk_r:
+        li    $t4, R_PAWN
+        bne   $s4, $t4, ejc_no_prom
+        move  $a0, $s1
+        jal   sq_row
+        li    $t5, 7
+        bne   $v0, $t5, ejc_no_prom
+        li    $t4, R_KING
+        j     ejc_place
+ejc_no_prom:
+        move  $t4, $s4
+ejc_place:
+        la    $t0, board
+        addu  $t3, $t0, $s1
+        sb    $t4, -1($t3)
+
+        move  $a0, $s1
+        move  $a1, $s2
+        jal   max_captures_from
+        addiu $s6, $v0, 1
+
+        # Hoan tac
+        la    $t0, board
+        addu  $t1, $t0, $s0
+        sb    $s4, -1($t1)
+        addu  $t2, $t0, $s3
+        sb    $s5, -1($t2)
+        addu  $t3, $t0, $s1
+        sb    $zero, -1($t3)
+
+        move  $v0, $s6
+        lw    $ra, 0($sp)
+        lw    $s0, 4($sp)
+        lw    $s1, 8($sp)
+        lw    $s2, 12($sp)
+        lw    $s3, 16($sp)
+        lw    $s4, 20($sp)
+        lw    $s5, 24($sp)
+        lw    $s6, 28($sp)
+        addiu $sp, $sp, 32
+        jr    $ra
+
 # ---------- Thuc hien nuoc di ----------
-# void apply_move(int from, int to, int kind)   $s0 = from, $s1 = to, $s2 = kind, $s3 = p
 apply_move:
         addiu $sp, $sp, -20
         sw    $ra, 0($sp)
@@ -812,7 +1234,7 @@ apply_move:
         move  $s2, $a2
         la    $t0, board
         addu  $t0, $t0, $s0
-        lb    $s3, -1($t0)              # p = board[from-1]
+        lb    $s3, -1($t0)
         li    $t0, 2
         bne   $s2, $t0, am_move
         move  $a0, $s0
@@ -820,19 +1242,18 @@ apply_move:
         jal   mid_square
         la    $t0, board
         addu  $t0, $t0, $v0
-        sb    $zero, -1($t0)            # bo quan bi bat: board[mid-1] = EMPTY
+        sb    $zero, -1($t0)
 am_move:
         la    $t0, board
         addu  $t1, $t0, $s0
-        sb    $zero, -1($t1)            # board[from-1] = EMPTY
+        sb    $zero, -1($t1)
         addu  $t1, $t0, $s1
-        sb    $s3, -1($t1)              # board[to-1] = p
-        # phong vua khi toi hang cuoi
+        sb    $s3, -1($t1)
         li    $t2, B_PAWN
         bne   $s3, $t2, am_chk_red
         move  $a0, $s1
         jal   sq_row
-        bnez  $v0, am_chk_red           # pawn den phong vua khi hang == 0
+        bnez  $v0, am_chk_red
         la    $t0, board
         addu  $t0, $t0, $s1
         li    $t1, B_KING
@@ -843,7 +1264,7 @@ am_chk_red:
         move  $a0, $s1
         jal   sq_row
         li    $t0, 7
-        bne   $v0, $t0, am_end          # pawn do phong vua khi hang == 7
+        bne   $v0, $t0, am_end
         la    $t0, board
         addu  $t0, $t0, $s1
         li    $t1, R_KING
@@ -858,8 +1279,6 @@ am_end:
         jr    $ra
 
 # ---------- Tuy chinh ban co truoc tran ----------
-# void place_piece(int sq, int color): dat quan; neu o do da co quan cung mau -> xoa.
-#   Dat vao hang cuoi cua minh thi tu dong thanh vua.   $s0 = sq, $s1 = color
 place_piece:
         addiu $sp, $sp, -12
         sw    $ra, 0($sp)
@@ -874,7 +1293,7 @@ place_piece:
         bne   $v0, $s1, pp_place
         la    $t0, board
         addu  $t0, $t0, $s0
-        sb    $zero, -1($t0)            # cung mau -> xoa
+        sb    $zero, -1($t0)
         la    $a0, str_removed
         jal   print_str
         move  $a0, $s0
@@ -885,7 +1304,7 @@ place_piece:
 pp_place:
         move  $a0, $s0
         jal   sq_row
-        move  $t0, $v0                  # row
+        move  $t0, $v0
         la    $t1, board
         addu  $t1, $t1, $s0
         li    $t2, RED
@@ -893,12 +1312,12 @@ pp_place:
         li    $t3, R_PAWN
         li    $t4, 7
         bne   $t0, $t4, pp_store
-        li    $t3, R_KING               # quan do vao hang 7 -> vua
+        li    $t3, R_KING
         j     pp_store
 pp_black:
         li    $t3, B_PAWN
         bnez  $t0, pp_store
-        li    $t3, B_KING               # quan den vao hang 0 -> vua
+        li    $t3, B_KING
 pp_store:
         sb    $t3, -1($t1)
         la    $a0, str_placed
@@ -914,7 +1333,6 @@ pp_end:
         addiu $sp, $sp, 12
         jr    $ra
 
-# void promote_square(int sq): phong vua cho pawn o o sq   $s0 = sq
 promote_square:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
@@ -922,7 +1340,7 @@ promote_square:
         move  $s0, $a0
         la    $t0, board
         addu  $t0, $t0, $s0
-        lb    $t1, -1($t0)              # p
+        lb    $t1, -1($t0)
         li    $t2, B_PAWN
         bne   $t1, $t2, ps_not_b
         li    $t3, B_KING
@@ -960,8 +1378,6 @@ ps_end:
         addiu $sp, $sp, 8
         jr    $ra
 
-# void edit_squares(int mode): 1 = dat quan do, 2 = dat quan den, 3 = xoa o; nhap 0 de quay lai
-#   $s0 = mode, $s1 = sq
 edit_squares:
         addiu $sp, $sp, -12
         sw    $ra, 0($sp)
@@ -973,7 +1389,7 @@ es_loop:
         jal   print_str
         jal   read_int
         move  $s1, $v0
-        beqz  $s1, es_end               # 0 -> quay lai
+        beqz  $s1, es_end
         li    $t0, 1
         blt   $s1, $t0, es_invalid
         li    $t0, 32
@@ -994,7 +1410,7 @@ es_m2:
 es_m3:
         la    $t0, board
         addu  $t0, $t0, $s1
-        sb    $zero, -1($t0)            # xoa o
+        sb    $zero, -1($t0)
         la    $a0, str_cleared_sq
         jal   print_str
         move  $a0, $s1
@@ -1015,24 +1431,23 @@ es_end:
         addiu $sp, $sp, 12
         jr    $ra
 
-# void edit_menu()   $s0 = choice
 edit_menu:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
         sw    $s0, 4($sp)
-        jal   print_board               # hien ban co (kem bang so) ngay khi vao menu
+        jal   print_board
 em_loop:
         la    $a0, str_edit_menu
         jal   print_str
         jal   read_int
         move  $s0, $v0
-        beqz  $s0, em_end               # 0 -> quay lai
+        beqz  $s0, em_end
         li    $t0, 1
         blt   $s0, $t0, em_not123
         li    $t0, 3
         bgt   $s0, $t0, em_not123
         move  $a0, $s0
-        jal   edit_squares              # 1..3
+        jal   edit_squares
         j     em_loop
 em_not123:
         li    $t0, 4
@@ -1055,7 +1470,6 @@ em_end:
         addiu $sp, $sp, 8
         jr    $ra
 
-# void promote_squares(): phong vua lien tuc tung o, nhap 0 de quay lai   $s0 = sq
 promote_squares:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
@@ -1065,7 +1479,7 @@ prs_loop:
         jal   print_str
         jal   read_int
         move  $s0, $v0
-        beqz  $s0, prs_end              # 0 -> quay lai
+        beqz  $s0, prs_end
         li    $t0, 1
         blt   $s0, $t0, prs_invalid
         li    $t0, 32
@@ -1084,10 +1498,9 @@ prs_end:
         addiu $sp, $sp, 8
         jr    $ra
 
-# void promote_all(): moi pawn tren ban thanh vua (B_PAWN 1 -> B_KING 3, R_PAWN 2 -> R_KING 4: deu +2)
 promote_all:
         la    $t0, board
-        li    $t1, 0                    # index = sq - 1
+        li    $t1, 0
 pa_loop:
         li    $t2, 32
         bge   $t1, $t2, pa_done
@@ -1106,11 +1519,9 @@ pa_next:
 pa_done:
         jr    $ra
 
-# int unpromote_all(): moi vua thanh pawn (-2). Vua dang o hang phong vua cua chinh no
-# (den o o 1..4, do o o 29..32) duoc giu nguyen. Tra ve 1 neu co vua bi giu lai, nguoc lai 0
 unpromote_all:
         la    $t0, board
-        li    $t1, 0                    # index = sq - 1
+        li    $t1, 0
         li    $v0, 0
 ua_loop:
         li    $t2, 32
@@ -1120,13 +1531,13 @@ ua_loop:
         li    $t5, B_KING
         bne   $t4, $t5, ua_red
         li    $t6, 4
-        blt   $t1, $t6, ua_keep         # vua den o hang 0 -> giu
+        blt   $t1, $t6, ua_keep
         j     ua_down
 ua_red:
         li    $t5, R_KING
-        bne   $t4, $t5, ua_next         # khong phai vua
+        bne   $t4, $t5, ua_next
         li    $t6, 28
-        bge   $t1, $t6, ua_keep         # vua do o hang 7 -> giu
+        bge   $t1, $t6, ua_keep
 ua_down:
         addiu $t4, $t4, -2
         sb    $t4, 0($t3)
@@ -1139,19 +1550,18 @@ ua_next:
 ua_done:
         jr    $ra
 
-# void promote_menu()   $s0 = choice, $s1 = co vua bi giu lai
 promote_menu:
         addiu $sp, $sp, -12
         sw    $ra, 0($sp)
         sw    $s0, 4($sp)
         sw    $s1, 8($sp)
-        jal   print_board               # hien ban co (kem bang so) ngay khi vao menu
+        jal   print_board
 pm_loop:
         la    $a0, str_promote_menu
         jal   print_str
         jal   read_int
         move  $s0, $v0
-        beqz  $s0, pm_end               # 0 -> quay lai
+        beqz  $s0, pm_end
         li    $t0, 1
         bne   $s0, $t0, pm_not1
         jal   promote_squares
@@ -1159,9 +1569,9 @@ pm_loop:
 pm_not1:
         li    $t0, 2
         bne   $s0, $t0, pm_not2
-        la    $a0, str_promote_all_ask   # hoi xac nhan truoc khi doi ca ban co
+        la    $a0, str_promote_all_ask
         jal   ask_yes_no
-        beqz  $v0, pm_loop              # 0 -> huy, khong doi gi
+        beqz  $v0, pm_loop
         jal   promote_all
         la    $a0, str_all_promoted
         jal   print_str
@@ -1170,9 +1580,9 @@ pm_not1:
 pm_not2:
         li    $t0, 3
         bne   $s0, $t0, pm_invalid
-        la    $a0, str_unpromote_all_ask # hoi xac nhan truoc khi doi ca ban co
+        la    $a0, str_unpromote_all_ask
         jal   ask_yes_no
-        beqz  $v0, pm_loop              # 0 -> huy, khong doi gi
+        beqz  $v0, pm_loop
         jal   unpromote_all
         move  $s1, $v0
         la    $a0, str_all_unpromoted
@@ -1194,7 +1604,7 @@ pm_end:
         addiu $sp, $sp, 12
         jr    $ra
 
-# void settings_menu(): 1 = bat/tat bang danh so, 0 = quay lai   $s0 = choice
+# void settings_menu(): 1 = bang so, 2 = lich su thoi gian thuc, 0 = quay lai
 settings_menu:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
@@ -1204,20 +1614,31 @@ se_loop:
         jal   print_str
         lw    $a0, show_ref_board
         jal   print_onoff
-        la    $a0, str_bracket_tail
+        la    $a0, str_settings_b
+        jal   print_str
+        lw    $a0, show_history
+        jal   print_onoff
+        la    $a0, str_settings_end
         jal   print_str
         jal   read_int
         move  $s0, $v0
-        beqz  $s0, se_end               # 0 -> quay lai
+        beqz  $s0, se_end
         li    $t0, 1
-        bne   $s0, $t0, se_invalid
+        bne   $s0, $t0, se_chk2
         lw    $t1, show_ref_board
-        xori  $t1, $t1, 1               # dao bit: 1 -> 0, 0 -> 1
+        xori  $t1, $t1, 1
         sw    $t1, show_ref_board
-        jal   print_board               # cho nguoi choi thay ngay thay doi
+        jal   print_board
+        j     se_loop
+se_chk2:
+        li    $t0, 2
+        bne   $s0, $t0, se_invalid
+        lw    $t1, show_history
+        xori  $t1, $t1, 1
+        sw    $t1, show_history
         j     se_loop
 se_invalid:
-        la    $a0, str_invalid_0_1
+        la    $a0, str_invalid_0_2
         jal   print_str
         j     se_loop
 se_end:
@@ -1226,38 +1647,48 @@ se_end:
         addiu $sp, $sp, 8
         jr    $ra
 
-# void rule_enforce_capture(): hien mo ta luat + trang thai, hoi bat/tat (cau hoi tuy trang thai hien tai)
-rule_enforce_capture:
-        addiu $sp, $sp, -4
+# void toggle_rule_prompt(char* desc_str, int* rule_addr)
+#   $s0 = desc_str, $s1 = rule_addr
+toggle_rule_prompt:
+        addiu $sp, $sp, -12
         sw    $ra, 0($sp)
-        la    $a0, str_ec_desc
+        sw    $s0, 4($sp)
+        sw    $s1, 8($sp)
+
+        move  $s0, $a0
+        move  $s1, $a1
+
+        move  $a0, $s0
         jal   print_str
-        lw    $a0, enforce_capture
+        lw    $a0, 0($s1)
         jal   print_onoff
         la    $a0, str_dot_nl
         jal   print_str
-        lw    $t0, enforce_capture
-        la    $a0, str_ask_turn_on        # dang OFF -> hoi co muon BAT khong
-        beqz  $t0, rec_ask
-        la    $a0, str_ask_turn_off       # dang ON  -> hoi co muon TAT khong
-rec_ask:
+
+        lw    $t0, 0($s1)
+        la    $a0, str_ask_turn_on
+        beqz  $t0, trp_ask
+        la    $a0, str_ask_turn_off
+trp_ask:
         jal   ask_yes_no
-        beqz  $v0, rec_end              # tra loi 0 -> giu nguyen
-        lw    $t0, enforce_capture
+        beqz  $v0, trp_end
+        lw    $t0, 0($s1)
         xori  $t0, $t0, 1
-        sw    $t0, enforce_capture
-        la    $a0, str_ec_now
+        sw    $t0, 0($s1)
+        la    $a0, str_rule_now
         jal   print_str
-        lw    $a0, enforce_capture
+        lw    $a0, 0($s1)
         jal   print_onoff
         la    $a0, str_dot_nl
         jal   print_str
-rec_end:
+trp_end:
         lw    $ra, 0($sp)
-        addiu $sp, $sp, 4
+        lw    $s0, 4($sp)
+        lw    $s1, 8($sp)
+        addiu $sp, $sp, 12
         jr    $ra
 
-# void advanced_menu(): danh sach luat nang cao, moi luat co trang thai ON/OFF   $s0 = choice
+# void advanced_menu(): 1 = Enforce capture, 2 = Max capture, 3 = 40-move draw, 0 = Back
 advanced_menu:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
@@ -1267,17 +1698,43 @@ ad_loop:
         jal   print_str
         lw    $a0, enforce_capture
         jal   print_onoff
-        la    $a0, str_bracket_tail
+        la    $a0, str_adv_b
         jal   print_str
+        lw    $a0, max_capture
+        jal   print_onoff
+        la    $a0, str_adv_c
+        jal   print_str
+        lw    $a0, rule_40_move
+        jal   print_onoff
+        la    $a0, str_adv_end
+        jal   print_str
+
         jal   read_int
         move  $s0, $v0
-        beqz  $s0, ad_end               # 0 -> quay lai
+        beqz  $s0, ad_end
+
         li    $t0, 1
+        bne   $s0, $t0, ad_chk2
+        la    $a0, str_ec_desc
+        la    $a1, enforce_capture
+        jal   toggle_rule_prompt
+        j     ad_loop
+ad_chk2:
+        li    $t0, 2
+        bne   $s0, $t0, ad_chk3
+        la    $a0, str_mc_desc
+        la    $a1, max_capture
+        jal   toggle_rule_prompt
+        j     ad_loop
+ad_chk3:
+        li    $t0, 3
         bne   $s0, $t0, ad_invalid
-        jal   rule_enforce_capture
+        la    $a0, str_40_desc
+        la    $a1, rule_40_move
+        jal   toggle_rule_prompt
         j     ad_loop
 ad_invalid:
-        la    $a0, str_invalid_0_1
+        la    $a0, str_invalid_0_3
         jal   print_str
         j     ad_loop
 ad_end:
@@ -1286,7 +1743,6 @@ ad_end:
         addiu $sp, $sp, 8
         jr    $ra
 
-# void custom_board()   $s0 = choice
 custom_board:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
@@ -1313,7 +1769,7 @@ cu_not2:
 cu_not3:
         li    $t0, 4
         bne   $s0, $t0, cu_not4
-        la    $a0, str_reset_confirm      # 4 -> dua ban co ve the co ban dau (co xac nhan)
+        la    $a0, str_reset_confirm
         jal   ask_yes_no
         beqz  $v0, cu_loop
         jal   init_board
@@ -1334,7 +1790,7 @@ cu_not5:
 cu_not6:
         li    $t0, 7
         bne   $s0, $t0, cu_invalid
-        li    $a0, BLACK                # 7 -> bat dau tran, nhung moi ben phai co it nhat 1 quan
+        li    $a0, BLACK
         jal   has_piece
         beqz  $v0, cu_need
         li    $a0, RED
@@ -1354,8 +1810,8 @@ cu_end:
         addiu $sp, $sp, 8
         jr    $ra
 
-# ---------- Menu hoa / chiu thua (nhap 0 o buoc chon o xuat phat) ----------
-# int turn_menu(int player): END_NONE / END_RESIGN / END_DRAW   $s0 = player, $s1 = choice
+# ---------- Menu hoa / chiu thua / lich su / cai dat ----------
+# int turn_menu(int player): END_NONE / END_RESIGN / END_DRAW
 turn_menu:
         addiu $sp, $sp, -12
         sw    $ra, 0($sp)
@@ -1373,20 +1829,20 @@ turn_menu:
         la    $a0, str_offers_draw
         jal   print_str
         li    $t0, 3
-        subu  $t0, $t0, $s0             # 3 - player = doi thu
-        la    $a0, str_accept_black     # cau hoi hoi doi thu (in ca ten, de ask_yes_no hoi lai van dung)
+        subu  $t0, $t0, $s0
+        la    $a0, str_accept_black
         li    $t1, BLACK
         beq   $t0, $t1, tm_ask_draw
         la    $a0, str_accept_red
 tm_ask_draw:
         jal   ask_yes_no
         beqz  $v0, tm_declined
-        li    $v0, END_DRAW             # doi thu dong y -> hoa
+        li    $v0, END_DRAW
         j     tm_end
 tm_declined:
         la    $a0, str_declined
         jal   print_str
-        li    $v0, END_NONE             # bi tu choi -> tiep tuc di nuoc cua minh
+        li    $v0, END_NONE
         j     tm_end
 tm_not1:
         li    $t0, 2
@@ -1399,11 +1855,16 @@ tm_not1:
 tm_not2:
         li    $t0, 3
         bne   $s1, $t0, tm_not3
-        jal   settings_menu             # 3 -> Settings
+        jal   print_full_history        # 3 -> Xem toan bo lich su van dau
         j     tm_none
 tm_not3:
+        li    $t0, 4
+        bne   $s1, $t0, tm_not4
+        jal   settings_menu             # 4 -> Settings
+        j     tm_none
+tm_not4:
         beqz  $s1, tm_none              # 0 -> quay lai van co
-        la    $a0, str_invalid_0_3
+        la    $a0, str_invalid_0_4
         jal   print_str
 tm_none:
         li    $v0, END_NONE
@@ -1415,22 +1876,23 @@ tm_end:
         jr    $ra
 
 # ---------- Mot luot choi ----------
-# int play_turn(int player): END_NONE neu luot binh thuong, END_RESIGN / END_DRAW neu van ket thuc
-#   $s0 = player, $s1 = from, $s2 = to, $s3 = kind, $s4 = cur
+# int play_turn(int player): END_NONE / END_RESIGN / END_DRAW / END_DRAW_40
+#   $s0 = player, $s1 = from, $s2 = to, $s3 = kind, $s4 = cur, $s5 = req_max/cur_max
 play_turn:
-        addiu $sp, $sp, -24
+        addiu $sp, $sp, -28
         sw    $ra, 0($sp)
         sw    $s0, 4($sp)
         sw    $s1, 8($sp)
         sw    $s2, 12($sp)
         sw    $s3, 16($sp)
         sw    $s4, 20($sp)
+        sw    $s5, 24($sp)
         move  $s0, $a0
         j     pt_hint
 
-        # Quay lai tu menu 0 (huy / hoa bi tu choi / Settings): ve lai ban co, luot choi va dong nhac
 pt_after_menu:
         jal   print_board
+        jal   print_recent_history
         move  $a0, $s0
         jal   print_player_name
         la    $a0, str_turn
@@ -1439,20 +1901,19 @@ pt_hint:
         la    $a0, str_hint
         jal   print_str
 
-        # Buoc 1: nhap o xuat phat + o dich cho toi khi hop le (0 = menu hoa/chiu thua/settings)
 pt_input:
         la    $a0, str_enter_start
         jal   print_str
         jal   read_int
         move  $s1, $v0                  # from
         bnez  $s1, pt_chk_from
-        move  $a0, $s0                  # from == 0 -> mo menu
+        move  $a0, $s0
         jal   turn_menu
-        bnez  $v0, pt_end               # END_RESIGN / END_DRAW -> tra ve ngay (v0 giu ket qua)
+        bnez  $v0, pt_end
         j     pt_after_menu
 pt_chk_from:
         li    $t0, 1
-        blt   $s1, $t0, pt_bad_sq       # -1 (nhap sai) hoac < 1
+        blt   $s1, $t0, pt_bad_sq
         li    $t0, 32
         bgt   $s1, $t0, pt_bad_sq
         la    $a0, str_enter_land
@@ -1468,47 +1929,97 @@ pt_chk_from:
         move  $a2, $s0
         jal   validate_move
         move  $s3, $v0                  # kind
-        bnez  $s3, pt_chk_capture
+        bnez  $s3, pt_chk_rules
         la    $a0, str_invalid_move
         jal   print_str
         j     pt_input
 pt_bad_sq:
-        la    $a0, str_invalid_sq       # o nhap sai: bao ngay va hoi lai tu o xuat phat
+        la    $a0, str_invalid_sq
         jal   print_str
         j     pt_input
-pt_chk_capture:
+
+        # --- Kiem tra luat Maximum Capture & Enforce Capture ---
+pt_chk_rules:
+        lw    $t0, max_capture
+        beqz  $t0, pt_chk_enforce       # neu max_capture tat -> kiem tra enforce_capture
+        move  $a0, $s0
+        jal   max_captures_player
+        move  $s5, $v0                  # $s5 = so quan an toi da co the dat duoc
+        beqz  $s5, pt_valid             # khong co nuoc an quan -> nuoc di thuong hop le
+        li    $t0, 2
+        bne   $s3, $t0, pt_fail_max     # chon di thuong trong khi co the an -> sai
+        move  $a0, $s1
+        move  $a1, $s2
+        move  $a2, $s0
+        jal   eval_jump_captures        # tinh tong so quan an duoc neu di from -> to
+        bge   $v0, $s5, pt_valid        # dat toi da -> hop le
+pt_fail_max:
+        la    $a0, str_must_max_a
+        jal   print_str
+        move  $a0, $s5
+        jal   print_int
+        la    $a0, str_must_max_b
+        jal   print_str
+        j     pt_input
+
+pt_chk_enforce:
         li    $t0, 1
-        bne   $s3, $t0, pt_valid        # nuoc an quan -> luon hop le
+        bne   $s3, $t0, pt_valid
         lw    $t0, enforce_capture
-        beqz  $t0, pt_valid             # luat bat buoc an dang tat
+        beqz  $t0, pt_valid
         move  $a0, $s0
         jal   has_any_capture
-        beqz  $v0, pt_valid             # khong co quan nao an duoc -> di thuong
+        beqz  $v0, pt_valid
         la    $a0, str_must_capture
         jal   print_str
         j     pt_input
+
+        # --- Nuoc di hop le: cap nhat bo dem 40 nuoc & ghi lich su ---
 pt_valid:
+        li    $t0, 2
+        beq   $s3, $t0, pt_reset_40     # nuoc an quan -> reset dem 40 nuoc
+        la    $t0, board
+        addu  $t0, $t0, $s1
+        lb    $t1, -1($t0)              # loai quan dang di chuyen
+        li    $t2, B_PAWN
+        beq   $t1, $t2, pt_reset_40     # Tot di chuyen -> reset dem 40 nuoc
+        li    $t2, R_PAWN
+        beq   $t1, $t2, pt_reset_40
+        lw    $t3, no_progress_cnt      # Vua di thuong -> tang bo dem
+        addiu $t3, $t3, 1
+        sw    $t3, no_progress_cnt
+        j     pt_record_start
+pt_reset_40:
+        sw    $zero, no_progress_cnt
+
+pt_record_start:
+        move  $a0, $s0                  # player
+        move  $a1, $s1                  # from
+        move  $a2, $s2                  # to
+        move  $a3, $s3                  # kind
+        jal   hist_start_move
+
         move  $a0, $s1
         move  $a1, $s2
         move  $a2, $s3
         jal   apply_move
         move  $s4, $s2                  # cur = to
 
-        # Buoc 2: neu la bat quan thi xu ly chain capture
+        # --- Xu ly an lien hoan (Chain capture) ---
 pt_chain:
         li    $t0, 2
-        bne   $s3, $t0, pt_done         # while (kind == 2)
+        bne   $s3, $t0, pt_done
         la    $a0, str_captured
         jal   print_str
         li    $t0, 3
         subu  $a0, $t0, $s0
-        jal   print_player_name         # ten doi thu
+        jal   print_player_name
         la    $a0, str_s_piece
         jal   print_str
         move  $a0, $s4
         move  $a1, $s0
         jal   can_capture_from
-        beqz  $v0, pt_done              # het duong nhay -> ket thuc luot
+        beqz  $v0, pt_done
         jal   print_board
         la    $a0, str_chaining
         jal   print_str
@@ -1520,21 +2031,53 @@ pt_chain_in:
         move  $a0, $s4
         move  $a1, $s2
         move  $a2, $s0
-        jal   validate_move             # to ngoai 1..32 (ke ca nhap sai) -> validate_move tra ve 0
+        jal   validate_move
         li    $t0, 2
-        beq   $v0, $t0, pt_chain_ok     # phai la nhay tiep
+        beq   $v0, $t0, pt_chain_chk_max
         la    $a0, str_invalid_move
         jal   print_str
         j     pt_chain_in
+
+pt_chain_chk_max:
+        lw    $t0, max_capture
+        beqz  $t0, pt_chain_ok
+        move  $a0, $s4
+        move  $a1, $s0
+        jal   max_captures_from
+        move  $s5, $v0                  # so quan an toi da con lai tu cur
+        move  $a0, $s4
+        move  $a1, $s2
+        move  $a2, $s0
+        jal   eval_jump_captures
+        bge   $v0, $s5, pt_chain_ok
+        la    $a0, str_must_max_ch
+        jal   print_str
+        j     pt_chain_in
+
 pt_chain_ok:
+        move  $a0, $s2
+        jal   hist_append_chain         # ghi them o dap vao chuoi lich su
         move  $a0, $s4
         move  $a1, $s2
         li    $a2, 2
         jal   apply_move
-        move  $s4, $s2                  # cur = to
+        move  $s4, $s2
         j     pt_chain
+
 pt_done:
+        jal   hist_commit               # chot luot di vao lich su
+        jal   print_last_move_banner    # in ngay nuoc vua di (thoi gian thuc)
+
+        lw    $t0, rule_40_move
+        beqz  $t0, pt_ret_none
+        lw    $t1, no_progress_cnt
+        li    $t2, 40
+        bge   $t1, $t2, pt_ret_draw40
+pt_ret_none:
         li    $v0, END_NONE
+        j     pt_end
+pt_ret_draw40:
+        li    $v0, END_DRAW_40
 pt_end:
         lw    $ra, 0($sp)
         lw    $s0, 4($sp)
@@ -1542,17 +2085,17 @@ pt_end:
         lw    $s2, 12($sp)
         lw    $s3, 16($sp)
         lw    $s4, 20($sp)
-        addiu $sp, $sp, 24
+        lw    $s5, 24($sp)
+        addiu $sp, $sp, 28
         jr    $ra
 
 # ---------- Mot van choi ----------
-# void play_game()   $s0 = player, $s1 = result
 play_game:
         addiu $sp, $sp, -12
         sw    $ra, 0($sp)
         sw    $s0, 4($sp)
         sw    $s1, 8($sp)
-        li    $s0, BLACK                # den di truoc
+        li    $s0, BLACK
         jal   init_board
 
         la    $a0, str_customize
@@ -1561,15 +2104,30 @@ play_game:
         jal   custom_board
 pg_loop:
         jal   print_board
+        jal   print_recent_history      # hien lich su nuoc di gan nhat duoi ban co
+
+        # Hien trang thai bo dem luat 40 nuoc neu dang bat va > 0
+        lw    $t0, rule_40_move
+        beqz  $t0, pg_chk_moves
+        lw    $t1, no_progress_cnt
+        beqz  $t1, pg_chk_moves
+        la    $a0, str_40_status_a
+        jal   print_str
+        lw    $a0, no_progress_cnt
+        jal   print_int
+        la    $a0, str_40_status_b
+        jal   print_str
+
+pg_chk_moves:
         move  $a0, $s0
         jal   has_any_move
         bnez  $v0, pg_turn
-        li    $t0, 3                    # het nuoc di -> doi thu thang
+        li    $t0, 3
         subu  $a0, $t0, $s0
         jal   print_player_name
         la    $a0, str_wins
         jal   print_str
-        j     pg_end
+        j     pg_end_show_hist
 pg_turn:
         move  $a0, $s0
         jal   print_player_name
@@ -1577,7 +2135,7 @@ pg_turn:
         jal   print_str
         move  $a0, $s0
         jal   play_turn
-        move  $s1, $v0                  # result
+        move  $s1, $v0
         li    $t0, END_RESIGN
         bne   $s1, $t0, pg_chk_draw
         move  $a0, $s0
@@ -1589,18 +2147,27 @@ pg_turn:
         jal   print_player_name
         la    $a0, str_wins
         jal   print_str
-        j     pg_end
+        j     pg_end_show_hist
 pg_chk_draw:
         li    $t0, END_DRAW
-        bne   $s1, $t0, pg_next
+        bne   $s1, $t0, pg_chk_draw40
         la    $a0, str_draw_agreed
         jal   print_str
-        j     pg_end
+        j     pg_end_show_hist
+pg_chk_draw40:
+        li    $t0, END_DRAW_40
+        bne   $s1, $t0, pg_next
+        jal   print_board
+        la    $a0, str_draw_40_msg
+        jal   print_str
+        j     pg_end_show_hist
 pg_next:
         li    $t0, 3
-        subu  $s0, $t0, $s0             # doi luot: 1 <-> 2
+        subu  $s0, $t0, $s0
         j     pg_loop
-pg_end:
+
+pg_end_show_hist:
+        jal   print_full_history        # tu dong in toan bo bien ban tran dau khi ket thuc
         lw    $ra, 0($sp)
         lw    $s0, 4($sp)
         lw    $s1, 8($sp)
