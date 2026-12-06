@@ -1,8 +1,5 @@
 # =============================================================================
-# checkers.asm - English checkers cho MARS MIPS
-#
-# Cach chay: mo file trong MARS -> Assemble (F3) -> Run (F5), nhap so vao o Run I/O.
-# Luu y: MARS syscall 5 (read int) chi nhan SO. Tat ca cau hoi yes/no deu nhap 1 hoac 0.
+# English checkers cho MARS MIPS
 #
 # Tinh nang da tich hop:
 #   - read_int doc chuoi (syscall 8) va tu chuyen thanh so -> nhap chu khong lam MARS bao loi
@@ -95,10 +92,10 @@ hist_count:       .word 0               # so luot da luu trong van hien tai
 
 inbuf:            .space 16             # bo dem doc 1 dong nhap (read_int)
 # Bo nho lich su nuoc di: moi ban ghi 16 byte [0]=player, [1]=kind, [2]=len, [3..15]=sq[0..12]
-hist_entries:     .space 4096           # 256 * 16 bytes
-# Snapshot truoc moi nuoc di de ho tro Undo (32 byte ban co + 4 byte bo dem 40 nuoc)
-undo_boards:      .space 8192           # 256 * 32 bytes
-undo_40_cnt:      .space 1024           # 256 * 4 bytes
+hist_entries:     .space 4096
+# Snapshot truoc moi nuoc di de ho tro Undo
+undo_boards:      .space 8192
+undo_40_cnt:      .space 1024
 
 str_yn_invalid:   .asciiz "Please enter 1 or 0.\n"
 str_reset_confirm: .asciiz "Reset the board to the starting position? (1 = yes, 0 = no): "
@@ -156,26 +153,26 @@ main_loop:
         jal   play_game
         la    $a0, str_play_again
         jal   ask_yes_no
-        bnez  $v0, main_loop            # nhap 1 -> choi lai
+        bnez  $v0, main_loop
         la    $a0, str_goodbye
         jal   print_str
-        li    $v0, 10                   # exit
+        li    $v0, 10
         syscall
 
 # ---------- Ham vao/ra co ban (bao syscall) ----------
-print_str:                              # in chuoi tai $a0
+print_str:
         li    $v0, 4
         syscall
         jr    $ra
 
-print_int:                              # in so nguyen $a0
+print_int:
         li    $v0, 1
         syscall
         jr    $ra
 
-# int read_int(): doc 1 dong va doi thanh so. Tra ve so >= 0, hoac -1 neu nhap sai
+# Tra ve so >= 0, hoac -1 neu nhap sai
 read_int:
-        li    $v0, 8                    # syscall 8: doc chuoi
+        li    $v0, 8
         la    $a0, inbuf
         li    $a1, 12
         syscall
@@ -186,31 +183,31 @@ ri_loop:
         lb    $t3, 0($t0)
         beqz  $t3, ri_end
         li    $t4, 10
-        beq   $t3, $t4, ri_end          # '\n'
+        beq   $t3, $t4, ri_end
         li    $t4, 13
-        beq   $t3, $t4, ri_end          # '\r'
+        beq   $t3, $t4, ri_end
         li    $t4, 48
-        blt   $t3, $t4, ri_bad          # nho hon '0'
+        blt   $t3, $t4, ri_bad
         li    $t4, 57
-        bgt   $t3, $t4, ri_bad          # lon hon '9'
+        bgt   $t3, $t4, ri_bad
         li    $t4, 10
         mul   $t1, $t1, $t4
         addiu $t3, $t3, -48
         addu  $t1, $t1, $t3
         addiu $t2, $t2, 1
         li    $t4, 9
-        bgt   $t2, $t4, ri_bad          # qua 9 chu so -> tranh tran so
+        bgt   $t2, $t4, ri_bad
         addiu $t0, $t0, 1
         j     ri_loop
 ri_end:
-        beqz  $t2, ri_bad               # khong co chu so nao
+        beqz  $t2, ri_bad
         move  $v0, $t1
         jr    $ra
 ri_bad:
         li    $v0, -1
         jr    $ra
 
-# int ask_yes_no(char* prompt): chi nhan 1 hoac 0, nhap khac thi hoi lai
+# chi nhan 1 hoac 0, nhap khac thi hoi lai
 ask_yes_no:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
@@ -232,7 +229,7 @@ ayn_end:
         addiu $sp, $sp, 8
         jr    $ra
 
-# void print_onoff(int flag): in "ON" neu flag != 0, nguoc lai in "OFF"
+# in "ON" neu flag != 0, nguoc lai in "OFF"
 print_onoff:
         addiu $sp, $sp, -4
         sw    $ra, 0($sp)
@@ -256,7 +253,7 @@ abs_pos:
         move  $v0, $a0
         jr    $ra
 
-# int owner_of(int p): 0 (o trong), BLACK hoac RED
+# 0 (o trong), BLACK hoac RED
 owner_of:
         beqz  $a0, own_zero
         li    $t0, B_PAWN
@@ -272,7 +269,6 @@ own_black:
         li    $v0, BLACK
         jr    $ra
 
-# void print_player_name(int player)
 print_player_name:
         addiu $sp, $sp, -4
         sw    $ra, 0($sp)
@@ -288,7 +284,6 @@ ppn_print:
         addiu $sp, $sp, 4
         jr    $ra
 
-# copy_board_32(byte* dst, byte* src): sao chep trang thai 32 o ban co
 copy_board_32:
         li    $t0, 0
 cb32_loop:
@@ -310,7 +305,7 @@ sq_row:
         srl   $v0, $v0, 2
         jr    $ra
 
-# int sq_col(int sq): hang chan -> 2*i+1, hang le -> 2*i  (i = (sq-1)&3)
+# hang chan -> 2*i+1, hang le -> 2*i
 sq_col:
         addiu $t0, $a0, -1
         srl   $t1, $t0, 2
@@ -324,7 +319,7 @@ sqc_odd:
         move  $v0, $t2
         jr    $ra
 
-# int rc_to_sq(int row, int col): so o 1..32, hoac 0 neu ngoai ban / o trang
+# so o 1..32, hoac 0 neu ngoai ban / o trang
 rc_to_sq:
         bltz  $a0, rc_zero
         li    $t0, 7
@@ -388,12 +383,12 @@ print_board:
         sw    $s1, 8($sp)
         sw    $s2, 12($sp)
 
-        li    $s0, 0                    # row = 0..7
+        li    $s0, 0
 pb_row:
         li    $t0, 8
         bge   $s0, $t0, pb_done
 
-        li    $s1, 0                    # col = 0..7
+        li    $s1, 0
 pb_col_left:
         li    $t0, 8
         bge   $s1, $t0, pb_chk_ref
@@ -401,7 +396,7 @@ pb_col_left:
         move  $a1, $s1
         jal   rc_to_sq
         bnez  $v0, pb_piece
-        li    $a0, 95                   # '_'
+        li    $a0, 95
         li    $v0, 11
         syscall
         j     pb_space_left
@@ -417,7 +412,7 @@ pb_piece:
 pb_space_left:
         li    $t0, 7
         bge   $s1, $t0, pb_next_left
-        li    $a0, 32                   # ' '
+        li    $a0, 32
         li    $v0, 11
         syscall
 pb_next_left:
@@ -431,7 +426,7 @@ pb_chk_ref:
         la    $a0, str_board_sep
         jal   print_str
 
-        li    $s1, 0                    # col = 0..7
+        li    $s1, 0
 pb_col_right:
         li    $t0, 8
         bge   $s1, $t0, pb_endrow
@@ -440,17 +435,17 @@ pb_col_right:
         jal   rc_to_sq
         move  $s2, $v0
         bnez  $s2, pb_print_sq
-        li    $a0, 95                   # '_'
+        li    $a0, 95
         li    $v0, 11
         syscall
-        li    $a0, 32                   # ' '
+        li    $a0, 32
         li    $v0, 11
         syscall
         j     pb_space_right
 pb_print_sq:
         li    $t0, 10
         bge   $s2, $t0, pb_two_digits
-        li    $a0, 48                   # '0'
+        li    $a0, 48
         li    $v0, 11
         syscall
 pb_two_digits:
@@ -459,7 +454,7 @@ pb_two_digits:
 pb_space_right:
         li    $t0, 7
         bge   $s1, $t0, pb_next_right
-        li    $a0, 32                   # ' '
+        li    $a0, 32
         li    $v0, 11
         syscall
 pb_next_right:
@@ -467,7 +462,7 @@ pb_next_right:
         j     pb_col_right
 
 pb_endrow:
-        li    $a0, 10                   # '\n'
+        li    $a0, 10
         li    $v0, 11
         syscall
         addiu $s0, $s0, 1
@@ -832,7 +827,7 @@ hac_end:
         jr    $ra
 
 # ---------- Luat an quan toi da (Maximum Capture - De quy quay lui DFS) ----------
-# int max_captures_from(int sq, int player): so quan an duoc nhieu nhat bat dau tu o sq
+# so quan an duoc nhieu nhat bat dau tu o sq
 max_captures_from:
         addiu $sp, $sp, -24
         sw    $ra, 0($sp)
@@ -866,7 +861,7 @@ mcf_loop:
         move  $a0, $s0
         move  $a1, $s4
         move  $a2, $s1
-        jal   eval_jump_captures        # mo phong nhay va goi de quy tiep
+        jal   eval_jump_captures
         ble   $v0, $s3, mcf_next
         move  $s3, $v0
 mcf_next:
@@ -884,7 +879,7 @@ mcf_done:
         addiu $sp, $sp, 24
         jr    $ra
 
-# int eval_jump_captures(int from, int to, int player): mo phong 1 buoc nhay + de quy DFS, sau do hoan tac ban co
+# mo phong 1 buoc nhay + de quy DFS, sau do hoan tac ban co
 eval_jump_captures:
         addiu $sp, $sp, -32
         sw    $ra, 0($sp)
@@ -940,7 +935,7 @@ ejc_place:
         move  $a0, $s1
         move  $a1, $s2
         jal   max_captures_from
-        addiu $s6, $v0, 1               # 1 + so quan an tiep tu o dich
+        addiu $s6, $v0, 1
 
         # Hoan tac trang thai ban co (backtrack)
         la    $t0, board
@@ -963,7 +958,7 @@ ejc_place:
         addiu $sp, $sp, 32
         jr    $ra
 
-# int max_captures_player(int player): tim so quan an toi da tren toan ban co cho player
+# tim so quan an toi da tren toan ban co cho player
 max_captures_player:
         addiu $sp, $sp, -16
         sw    $ra, 0($sp)
@@ -1000,9 +995,7 @@ mcp_done:
         jr    $ra
 
 # ---------- Hien thi goi y nuoc an bat buoc / an lien hoan ----------
-# print_capture_hints(int only_sq, int player):
-#   only_sq == 0 -> quet toan ban co (1..32) khi bat Enforce/Maximum capture
-#   only_sq >  0 -> chi quet tai o only_sq khi dang an lien hoan (chaining)
+
 print_capture_hints:
         addiu $sp, $sp, -36
         sw    $ra, 0($sp)
@@ -1015,10 +1008,10 @@ print_capture_hints:
         sw    $s6, 28($sp)
         sw    $s7, 32($sp)
 
-        move  $s0, $a0                  # only_sq
-        move  $s1, $a1                  # player
-        li    $s6, 0                    # req_max = 0
-        li    $s7, 0                    # so cap da in
+        move  $s0, $a0
+        move  $s1, $a1
+        li    $s6, 0
+        li    $s7, 0
 
         bnez  $s0, pch_chain
 pch_all:
@@ -1071,7 +1064,7 @@ pch_sq_loop:
         jal   owner_of
         bne   $v0, $s1, pch_next_sq
 
-        li    $s4, 0                    # huong d = 0..3
+        li    $s4, 0
 pch_d_loop:
         li    $t0, 4
         bge   $s4, $t0, pch_next_sq
@@ -1147,12 +1140,12 @@ hist_start_move:
         sll   $t1, $t0, 4
         la    $t2, hist_entries
         addu  $t2, $t2, $t1
-        sb    $a0, 0($t2)              # player
-        sb    $a3, 1($t2)              # kind (1 = '-', 2 = 'x')
+        sb    $a0, 0($t2)
+        sb    $a3, 1($t2)
         li    $t3, 2
-        sb    $t3, 2($t2)              # len = 2
-        sb    $a1, 3($t2)              # sq[0] = from
-        sb    $a2, 4($t2)              # sq[1] = to
+        sb    $t3, 2($t2)
+        sb    $a1, 3($t2)
+        sb    $a2, 4($t2)
 hsm_end:
         jr    $ra
 
@@ -1182,7 +1175,7 @@ hist_commit:
 hc_end:
         jr    $ra
 
-# undo_last_move(): khoi phuc ban co va bo dem 40 nuoc ve truoc luot di gan nhat
+# khoi phuc ban co va bo dem 40 nuoc ve truoc luot di gan nhat
 undo_last_move:
         addiu $sp, $sp, -8
         sw    $ra, 0($sp)
@@ -1233,10 +1226,10 @@ print_history_entry:
 
         addiu $a0, $s0, 1
         jal   print_int
-        li    $a0, 46                   # '.'
+        li    $a0, 46
         li    $v0, 11
         syscall
-        li    $a0, 32                   # ' '
+        li    $a0, 32
         li    $v0, 11
         syscall
 
@@ -1246,10 +1239,10 @@ print_history_entry:
         jal   print_str
 
         lb    $t1, 1($s1)
-        li    $s4, 45                   # '-'
+        li    $s4, 45
         li    $t2, 1
         beq   $t1, $t2, phe_sep_ok
-        li    $s4, 120                  # 'x'
+        li    $s4, 120
 phe_sep_ok:
         lb    $s2, 2($s1)
         lb    $a0, 3($s1)
@@ -1467,7 +1460,7 @@ on_move_start:
         move  $s2, $a2
         move  $s3, $a3
 
-        # Luu snapshot ban co & bo dem 40 nuoc truoc khi thuc hien nuoc di (de phuc vu Undo)
+        # Luu snapshot ban co & bo dem 40 nuoc truoc khi thuc hien nuoc di
         lw    $t0, hist_count
         li    $t1, MAX_HIST
         bge   $t0, $t1, oms_40
@@ -2254,7 +2247,7 @@ pt_input:
         bnez  $s1, pt_chk_from
         move  $a0, $s0
         jal   turn_menu
-        bnez  $v0, pt_end               # END_RESIGN / END_DRAW / END_UNDO -> tra ve ngay
+        bnez  $v0, pt_end
         j     pt_after_menu
 pt_chk_from:
         li    $t0, 1
@@ -2439,7 +2432,7 @@ pg_chk_undo:
         li    $t0, END_UNDO
         bne   $s1, $t0, pg_next
         li    $t0, 3
-        subu  $s0, $t0, $s0             # tra lai luot cho nguoi vua di nuoc do
+        subu  $s0, $t0, $s0
         j     pg_loop
 pg_next:
         li    $t0, 3
