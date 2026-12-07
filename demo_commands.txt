@@ -1,0 +1,46 @@
+
+---------------------------------------------------------------------
+1. AN LIEN TIEP + THANG DO HET QUAN
+   The co: Den 22 | Do 18, 10
+---------------------------------------------------------------------
+bash run_demo.sh demo_chain.txt
+
+Go tiep:   22   15   6
+Ket qua:   Chaining possible -> 22x15x6 -> "Black wins!"
+
+---------------------------------------------------------------------
+2. PHONG VUA GIUA CHUOI AN, SAU DO NHAY LUI
+   The co: Den 11 | Do 7, 6, 12
+---------------------------------------------------------------------
+bash run_demo.sh demo_promote.txt
+
+Go tiep:   11   2   9
+Ket qua:   pawn len hang cuoi o o 2 thanh vua, nhay lui 2 -> 9 (11x2x9)
+
+---------------------------------------------------------------------
+3. LUAT BAT BUOC AN QUAN (Enforce capturing = ON)
+   The co: Den 22, 30 | Do 18, 1
+---------------------------------------------------------------------
+bash run_demo.sh demo_enforce.txt
+
+Go tiep:   30   26      -> bi tu choi: "You must capture ..."
+           22   15      -> an quan duoc chap nhan
+
+---------------------------------------------------------------------
+4. LUAT AN NHIEU QUAN NHAT (Maximum capture = ON)
+   The co: Den 22 | Do 18, 17, 10
+---------------------------------------------------------------------
+bash run_demo.sh demo_maxcapture.txt
+
+Go tiep:   22   13      -> bi tu choi: phai an 2 quan (goi y 22 -> 15)
+           22   15   6  -> an 2 quan, duoc chap nhan
+
+---------------------------------------------------------------------
+5. LUAT HOA 40 NUOC (tu chay het, khong can go gi)
+---------------------------------------------------------------------
+bash run_demo.sh demo_draw40_auto.txt auto
+
+Ket qua:   "Draw! 40 consecutive moves without capture or pawn advance."
+
+
+
